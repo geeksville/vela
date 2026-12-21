@@ -1530,8 +1530,17 @@ _RX_RDR2_ADAPTER = re.compile(r'<adapterIndex\s+value="(\d+)"', re.I)
 
 def observed_api(text):
     """Best-effort runtime API ('vulkan' | 'dx12' | 'dx11' | None) observed in OptiScaler.log."""
+    # OptiScaler's own GPU probe (IdentifyGpu::updateD3d12Capabilities) creates a D3D12 device
+    # through vkd3d-proton in every game, native Vulkan included: its hook logs
+    # "hkD3D12CreateDevice Adapter Desc: ..." before the "Detected GPUs:" summary. That probe
+    # is not the game using DX12, so look for DX12 only after the summary (the game's own
+    # D3D12CreateDevice, DX12 swapchain or NGX D3D12 init). Enshrouded (native Vulkan with both
+    # DX12 and Vulkan markers) otherwise reports observed "dx12", Vela keeps the D3D route and
+    # never adds VELA_VK_SPOOF_GPU=nvidia / VELA_VK_FSR4=1.
+    probe = text.find("Detected GPUs:")
+    game = text[probe:] if probe >= 0 else text
     has_vk = bool(_RX_VK_LOG.search(text))
-    has_dx12 = bool(_RX_DX12_LOG.search(text))
+    has_dx12 = bool(_RX_DX12_LOG.search(game))
     has_dx11 = bool(_RX_DX11_LOG.search(text))
     if has_dx12:
         return "dx12"
@@ -1798,7 +1807,7 @@ class Sgsr3:
             p = str(st.get("proxy_dll") or "").strip().lower()
             if p in PROXY_DLLS:
                 return p
-        return self.get_override(appid).get("proxy_dll") or DEFAULT_PROXY_DLL
+        return self.get_override(appid).get("proxy_dll") or profiles.proxy_dll(appid) or DEFAULT_PROXY_DLL
 
     def validate_override(self, appid, exe=None, proxy_dll=None):
         """Validate and normalize (exe, proxy_dll) override without mutating state."""
